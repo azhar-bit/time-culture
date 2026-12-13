@@ -770,6 +770,9 @@ async function syncNow() {
   if(rows.length) { const {error}=await supabaseClient.from("watches").upsert(rows,{onConflict:"id"}); if(error) throw error; }
   const saleRows=sales.map(s=>({id:String(s.id),user_id:currentUser.id,watch_id:String(s.watchId),qty:Number(s.qty||1),price:Number(s.price||0),sale_date:s.date||new Date().toISOString().slice(0,10)}));
   if(saleRows.length) { const {error}=await supabaseClient.from("sales").upsert(saleRows,{onConflict:"id"}); if(error) throw error; }
+  // Pull the latest shared cloud data after pushing local changes so other-device
+  // additions and edits appear when the user presses Sync.
+  await loadCloudData();
   cloudStatus("Synced · "+watches.length+" watches");
  } finally { cloudBusy=false; }
 }
