@@ -3,11 +3,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="theme-color" content="#0b0e13">
-<meta name="description" content="TIME CULTURE watch business manager">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon-192.svg" type="image/svg+xml">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TIME CULTURE | Business Manager</title>
 
 <style>
@@ -276,7 +272,19 @@ main{margin:0;width:100%;padding:20px 15px 90px}
 </head>
 
 <body>
-<div class="shell">
+<div id="authGate" style="position:fixed;inset:0;z-index:100;background:#0b0e13;display:grid;place-items:center;padding:20px">
+ <div class="panel" style="width:min(440px,100%);padding:28px">
+  <div class="eyebrow">TIME CULTURE</div><h2 style="margin:8px 0 6px">Cloud Business Manager</h2>
+  <p class="muted" style="line-height:1.6">Sign in with your Supabase account to access your inventory across devices.</p>
+  <form id="authForm" style="display:grid;gap:13px;margin-top:20px">
+   <div class="field"><label>Email</label><input id="authEmail" type="email" required autocomplete="username" placeholder="Your email"></div>
+   <div class="field"><label>Password</label><input id="authPassword" type="password" required autocomplete="current-password" placeholder="Your password"></div>
+   <button class="btn primary" id="authButton" type="submit">Sign in</button>
+  </form>
+  <div id="authMessage" class="file-note" style="margin-top:14px;line-height:1.5">Use the email and password you created in Supabase Authentication.</div>
+ </div>
+</div>
+<div class="shell" id="appShell" style="display:none">
 
 <aside class="sidebar">
 <div class="brand"><strong>TIME CULTURE</strong><small>WATCH BUSINESS MANAGER</small></div>
@@ -290,7 +298,7 @@ main{margin:0;width:100%;padding:20px 15px 90px}
 <button data-view="reports"><span class="ico">▥</span>Reports</button>
 </nav>
 
-<div class="side-bottom">PRIVATE WORKSPACE<br>All data saved on this device</div>
+<div class="side-bottom">PRIVATE WORKSPACE<br>Cloud-synced workspace</div>
 </aside>
 
 <main>
@@ -299,7 +307,13 @@ main{margin:0;width:100%;padding:20px 15px 90px}
 <div class="eyebrow">TIME CULTURE / MANAGEMENT</div>
 <h1 id="pageTitle">Dashboard</h1>
 </div>
-<div class="user-pill"><span class="avatar">TC</span><span>Owner workspace</span></div>
+<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end">
+<div id="cloudStatus" class="user-pill" style="display:flex"><span class="avatar">TC</span><span>Not connected</span></div>
+<button class="btn small" onclick="document.getElementById('backupImport').click()">↑ Import backup</button>
+<button class="btn small" onclick="syncNow()">↻ Sync</button>
+<button class="btn small" onclick="signOut()">Log out</button>
+<input id="backupImport" type="file" accept="application/json,.json" hidden onchange="importBackupFile(event)">
+</div>
 </header>
 
 <!-- DASHBOARD -->
@@ -308,7 +322,7 @@ main{margin:0;width:100%;padding:20px 15px 90px}
 <div>
 <div class="eyebrow">YOUR BUSINESS AT A GLANCE</div>
 <h2>Make every sale count.</h2>
-<p>Track your watches, sales and profit in one place. Your included backup restores automatically on first launch.</p>
+<p>Track your watches, sales and profit in one place.</p>
 </div>
 <div class="hero-mark">◷</div>
 </div>
@@ -435,7 +449,7 @@ main{margin:0;width:100%;padding:20px 15px 90px}
 <div class="field"><label>Buying price (₹) *</label><input name="cost" type="number" min="0" step=".01" required placeholder="450"></div>
 <div class="field full"><label>Product image</label><input name="image" type="file" accept="image/*" id="watchImage"></div>
 <div class="field full">
-<div class="file-note">Images are automatically compressed and stored separately from your business records on this device.</div>
+<div class="file-note">Images are compressed and stored in your private TIME CULTURE cloud storage.</div>
 </div>
 </div>
 <div class="modal-actions">
@@ -468,7 +482,27 @@ main{margin:0;width:100%;padding:20px 15px 90px}
 </div>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
+/* =========================================
+   SUPABASE CLOUD CONFIGURATION
+========================================= */
+const SUPABASE_URL = "https://bigxcmwpqdysmasvvqhw.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_pjFtGg_0tIp1f3uZddaK4A__vYiPclA";
+const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+let currentUser = null;
+let cloudBusy = false;
+let cloudTimer = null;
+let cloudReady = false;
+
+function cloudStatus(message, ok=true) {
+ const el=document.getElementById("cloudStatus");
+ if(el) { el.innerHTML=`<span class="avatar">TC</span><span>${safe(message)}</span>`; el.style.borderColor=ok?"#315b4c":"#713b42"; }
+}
+function showAuthMessage(message, error=false) {
+ const el=document.getElementById("authMessage"); el.textContent=message; el.style.color=error?"#f07878":"#8d98a9";
+}
+
 /* =========================================
    TIME CULTURE - DATA
 ========================================= */
@@ -478,7 +512,7 @@ const BRANDS = [
 "Michael Kors","Diesel","Hublot","Richard Mille",
 "Patek Philippe","Omega","AUDEMARS PIGUET","wooTime",
 "whoop","Titan","Sonata","Timex","Heryi","Sabr",
-"Fixen","Cartier","PIAOMA","Nike","Bvlgari","Other"
+"Fixen","Cartier","PIAOMA","Nike","Other"
 ];
 
 const DEALERS = [
@@ -693,6 +727,125 @@ console.log(migrated + " existing watch images compressed and migrated.");
 function save() {
 localStorage.setItem("tc_watches",JSON.stringify(watches));
 localStorage.setItem("tc_sales",JSON.stringify(sales));
+if (cloudReady && currentUser) {
+ clearTimeout(cloudTimer);
+ cloudTimer=setTimeout(()=>syncNow().catch(err=>{console.error(err);cloudStatus("Sync error",false);}),700);
+}
+}
+
+/* =========================================
+   CLOUD DATA + IMAGE HELPERS
+========================================= */
+function dataUrlToBlob(dataUrl) {
+ const parts=dataUrl.split(","); const mime=(parts[0].match(/:(.*?);/)||[])[1]||"image/jpeg";
+ const raw=atob(parts[1]); const bytes=new Uint8Array(raw.length);
+ for(let i=0;i<raw.length;i++) bytes[i]=raw.charCodeAt(i);
+ return new Blob([bytes],{type:mime});
+}
+async function getWatchBlob(w) {
+ if(w.image && w.image.startsWith("data:")) return dataUrlToBlob(w.image);
+ if(w.imageStored) { const rec=await imageDBAction("get",w.id); if(rec?.blob) return rec.blob; }
+ return null;
+}
+async function uploadWatchImage(w) {
+ const existing=w.image_path || null;
+ const blob=await getWatchBlob(w);
+ if(!blob) return existing;
+ const path=`${currentUser.id}/${String(w.id)}.jpg`;
+ const {error}=await supabase.storage.from("watch-images").upload(path,blob,{contentType:blob.type||"image/jpeg",upsert:true});
+ if(error) throw error;
+ return path;
+}
+async function watchToRow(w) {
+ const image_path=await uploadWatchImage(w);
+ const details={...w}; delete details.id; delete details.name; delete details.brand; delete details.dealer; delete details.cost; delete details.stock; delete details.image; delete details.imageStored; delete details.image_path;
+ return {id:String(w.id),user_id:currentUser.id,name:w.name||"Unnamed watch",brand:w.brand||"",dealer:w.dealer||"",cost:Number(w.cost||0),stock:Number(w.stock??1),image_path,details,updated_at:new Date().toISOString()};
+}
+async function syncNow() {
+ if(!currentUser || !cloudReady || cloudBusy) return;
+ cloudBusy=true; cloudStatus("Syncing…");
+ try {
+  const rows=[];
+  for(const w of watches) rows.push(await watchToRow(w));
+  if(rows.length) { const {error}=await supabase.from("watches").upsert(rows,{onConflict:"id"}); if(error) throw error; }
+  const saleRows=sales.map(s=>({id:String(s.id),user_id:currentUser.id,watch_id:String(s.watchId),qty:Number(s.qty||1),price:Number(s.price||0),sale_date:s.date||new Date().toISOString().slice(0,10)}));
+  if(saleRows.length) { const {error}=await supabase.from("sales").upsert(saleRows,{onConflict:"id"}); if(error) throw error; }
+  cloudStatus("Synced · "+watches.length+" watches");
+ } finally { cloudBusy=false; }
+}
+async function loadCloudData() {
+ cloudStatus("Loading cloud data…");
+ const {data:watchRows,error:wErr}=await supabase.from("watches").select("*").order("created_at",{ascending:true});
+ if(wErr) throw wErr;
+ const {data:saleRows,error:sErr}=await supabase.from("sales").select("*").order("sale_date",{ascending:false});
+ if(sErr) throw sErr;
+ if((watchRows||[]).length) {
+  watches=watchRows.map(r=>({id:r.id,name:r.name,brand:r.brand,dealer:r.dealer,cost:Number(r.cost||0),stock:Number(r.stock??1),imageStored:!!r.image_path,image_path:r.image_path||null,...(r.details||{})}));
+  sales=(saleRows||[]).map(r=>({id:r.id,watchId:r.watch_id,qty:Number(r.qty||1),price:Number(r.price||0),date:r.sale_date}));
+  saveLocalOnly();
+ } else {
+  // Do not automatically upload local browser data. The user must choose the dated backup.
+  watches=[]; sales=[]; saveLocalOnly();
+ }
+ await loadStoredImages();
+ for(const w of watches) {
+  if(w.image_path) {
+   const {data,error}=await supabase.storage.from("watch-images").createSignedUrl(w.image_path,3600);
+   if(!error && data?.signedUrl) imageCache.set(String(w.id),data.signedUrl);
+  }
+ }
+ render();
+ cloudReady=true;
+ cloudStatus("Connected · "+watches.length+" watches");
+}
+function saveLocalOnly(){localStorage.setItem("tc_watches",JSON.stringify(watches));localStorage.setItem("tc_sales",JSON.stringify(sales));}
+async function signOut(){
+ cloudReady=false; currentUser=null;
+ await supabase.auth.signOut();
+ document.getElementById("appShell").style.display="none";
+ document.getElementById("authGate").style.display="grid";
+}
+async function startCloudSession(session){
+ currentUser=session.user;
+ document.getElementById("authGate").style.display="none";
+ document.getElementById("appShell").style.display="flex";
+ try { await openImageDB(); await loadCloudData(); }
+ catch(err){ console.error(err); cloudStatus("Connection error",false); alert("Could not load cloud data. Check your Supabase tables, RLS policies and Storage policies.\n\n"+err.message); }
+}
+document.getElementById("authForm").addEventListener("submit",async e=>{
+ e.preventDefault(); const btn=document.getElementById("authButton"); btn.disabled=true; btn.textContent="Signing in…";
+ try {
+  const {data,error}=await supabase.auth.signInWithPassword({email:document.getElementById("authEmail").value.trim(),password:document.getElementById("authPassword").value});
+  if(error) throw error; showAuthMessage("Signed in. Loading your workspace…"); await startCloudSession(data.session);
+ } catch(err){showAuthMessage(err.message,true);} finally{btn.disabled=false;btn.textContent="Sign in";}
+});
+supabase.auth.getSession().then(({data,error})=>{if(error) showAuthMessage(error.message,true); else if(data.session) startCloudSession(data.session);});
+supabase.auth.onAuthStateChange((event,session)=>{if(event==="SIGNED_OUT"){cloudReady=false;currentUser=null;document.getElementById("appShell").style.display="none";document.getElementById("authGate").style.display="grid";}});
+
+async function importBackupFile(event){
+ const file=event.target.files?.[0]; if(!file) return;
+ try{
+  const backup=JSON.parse(await file.text());
+  if(!Array.isArray(backup.watches)||!Array.isArray(backup.sales)) throw new Error("This file is not a TIME CULTURE backup.");
+  const {count,error}=await supabase.from("watches").select("id",{count:"exact",head:true});
+  if(error) throw error;
+  if(count>0 && !confirm(`Cloud already contains ${count} watches. Import and update records from this backup?`)) return;
+  cloudStatus("Importing backup…");
+  const imported=[];
+  for(const original of backup.watches){
+   const w={...original,id:String(original.id)};
+   if(w.image && w.image.startsWith("data:")){
+    const blob=dataUrlToBlob(w.image); await imageDBAction("put",w.id,blob); setCachedImage(w.id,blob); w.imageStored=true; delete w.image;
+   }
+   imported.push(w);
+  }
+  watches=imported;
+  sales=backup.sales.map(s=>({...s,id:String(s.id),watchId:String(s.watchId)}));
+  saveLocalOnly();
+  await syncNow();
+  await loadCloudData();
+  alert(`Import complete: ${watches.length} watches and ${sales.length} sales. Your photos were uploaded to private cloud storage.`);
+ }catch(err){console.error(err);cloudStatus("Import failed",false);alert("Backup import failed: "+err.message);}finally{event.target.value="";}
 }
 
 /* =========================================
@@ -939,7 +1092,7 @@ ${imageURL
 
 
 <div class="catalogue-selling">
-<span>Selling price</span>
+<span>Suggested selling price</span>
 <strong>${money(sellingPrice)}</strong>
 </div>
 
@@ -960,6 +1113,7 @@ return;
 }
 
 watches = watches.filter(w => String(w.id) !== String(id));
+if(currentUser && cloudReady){ const {error}=await supabase.from("watches").delete().eq("id",String(id)); if(error) alert("Cloud delete failed: "+error.message); }
 
 try {
 await imageDBAction("delete",id);
@@ -997,6 +1151,7 @@ const confirmed = confirm(
 if (!confirmed) return;
 
 sales = sales.filter(s => String(s.id) !== String(id));
+if(currentUser && cloudReady){ supabase.from("sales").delete().eq("id",String(id)).then(({error})=>{if(error) alert("Cloud delete failed: "+error.message);}); }
 
 save();
 render();
@@ -1247,74 +1402,12 @@ setTimeout(() => URL.revokeObjectURL(url),1000);
 }
 
 /* =========================================
-   RESTORE INCLUDED BACKUP ON A NEW DEVICE
-========================================= */
-
-async function restoreIncludedBackupIfEmpty() {
-  const hasExistingData = localStorage.getItem("tc_watches") !== null || localStorage.getItem("tc_sales") !== null;
-  if (hasExistingData) return;
-
-  const response = await fetch("./time-culture-complete-backup.json");
-  if (!response.ok) throw new Error("The included TIME CULTURE backup could not be loaded.");
-  const backup = await response.json();
-  const importedWatches = typeof backup.watches === "string" ? JSON.parse(backup.watches) : backup.watches;
-  const importedSales = typeof backup.sales === "string" ? JSON.parse(backup.sales) : backup.sales;
-  const images = backup.images || {};
-
-  if (!Array.isArray(importedWatches) || importedWatches.length !== 44) {
-    throw new Error("The backup did not contain the expected 44 watch records. No data was changed.");
-  }
-
-  let restoredImages = 0;
-  for (const watch of importedWatches) {
-    const dataURL = images[String(watch.id)];
-    if (!dataURL) {
-      watch.imageStored = false;
-      continue;
-    }
-    const imageResponse = await fetch(dataURL);
-    const blob = await imageResponse.blob();
-    await imageDBAction("put", watch.id, blob);
-    watch.imageStored = true;
-    delete watch.image;
-    restoredImages++;
-  }
-
-  watches = importedWatches;
-  sales = Array.isArray(importedSales) ? importedSales : [];
-  save();
-  localStorage.setItem("tc_backup_imported_v1", "true");
-  console.info(`TIME CULTURE backup restored: ${watches.length} watches and ${restoredImages} photos.`);
-}
-
-/* =========================================
    START APPLICATION
 ========================================= */
 
-async function initializeApp() {
-try {
-await openImageDB();
-await restoreIncludedBackupIfEmpty();
-await migrateExistingImages();
-await loadStoredImages();
-} catch (error) {
-console.error("Image storage initialization error:",error);
-
-alert(
-"Image storage could not be initialized. " +
-"Your existing business records have not been intentionally deleted. " +
-"Check browser storage permissions and reload the app."
-);
-}
-
+// The cloud session loader initializes data after a successful login.
+// Existing local records are intentionally not pushed automatically; import the dated backup once.
 render();
-}
-
-initializeApp();
-
-if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(err => console.warn("Offline support could not be enabled:", err)));
-}
 
 </script>
 </body>
