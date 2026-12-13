@@ -489,7 +489,7 @@ main{margin:0;width:100%;padding:20px 15px 90px}
 ========================================= */
 const SUPABASE_URL = "https://bigxcmwpqdysmasvvqhw.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_pjFtGg_0tIp1f3uZddaK4A__vYiPclA";
-const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 let currentUser = null;
 let cloudBusy = false;
 let cloudTimer = null;
@@ -752,7 +752,7 @@ async function uploadWatchImage(w) {
  const blob=await getWatchBlob(w);
  if(!blob) return existing;
  const path=`${currentUser.id}/${String(w.id)}.jpg`;
- const {error}=await supabase.storage.from("watch-images").upload(path,blob,{contentType:blob.type||"image/jpeg",upsert:true});
+ const {error}=await supabaseClient.storage.from("watch-images").upload(path,blob,{contentType:blob.type||"image/jpeg",upsert:true});
  if(error) throw error;
  return path;
 }
@@ -767,17 +767,17 @@ async function syncNow() {
  try {
   const rows=[];
   for(const w of watches) rows.push(await watchToRow(w));
-  if(rows.length) { const {error}=await supabase.from("watches").upsert(rows,{onConflict:"id"}); if(error) throw error; }
+  if(rows.length) { const {error}=await supabaseClient.from("watches").upsert(rows,{onConflict:"id"}); if(error) throw error; }
   const saleRows=sales.map(s=>({id:String(s.id),user_id:currentUser.id,watch_id:String(s.watchId),qty:Number(s.qty||1),price:Number(s.price||0),sale_date:s.date||new Date().toISOString().slice(0,10)}));
-  if(saleRows.length) { const {error}=await supabase.from("sales").upsert(saleRows,{onConflict:"id"}); if(error) throw error; }
+  if(saleRows.length) { const {error}=await supabaseClient.from("sales").upsert(saleRows,{onConflict:"id"}); if(error) throw error; }
   cloudStatus("Synced · "+watches.length+" watches");
  } finally { cloudBusy=false; }
 }
 async function loadCloudData() {
  cloudStatus("Loading cloud data…");
- const {data:watchRows,error:wErr}=await supabase.from("watches").select("*").order("created_at",{ascending:true});
+ const {data:watchRows,error:wErr}=await supabaseClient.from("watches").select("*").order("created_at",{ascending:true});
  if(wErr) throw wErr;
- const {data:saleRows,error:sErr}=await supabase.from("sales").select("*").order("sale_date",{ascending:false});
+ const {data:saleRows,error:sErr}=await supabaseClient.from("sales").select("*").order("sale_date",{ascending:false});
  if(sErr) throw sErr;
  if((watchRows||[]).length) {
   watches=watchRows.map(r=>({id:r.id,name:r.name,brand:r.brand,dealer:r.dealer,cost:Number(r.cost||0),stock:Number(r.stock??1),imageStored:!!r.image_path,image_path:r.image_path||null,...(r.details||{})}));
@@ -790,7 +790,7 @@ async function loadCloudData() {
  await loadStoredImages();
  for(const w of watches) {
   if(w.image_path) {
-   const {data,error}=await supabase.storage.from("watch-images").createSignedUrl(w.image_path,3600);
+   const {data,error}=await supabaseClient.storage.from("watch-images").createSignedUrl(w.image_path,3600);
    if(!error && data?.signedUrl) imageCache.set(String(w.id),data.signedUrl);
   }
  }
@@ -801,7 +801,7 @@ async function loadCloudData() {
 function saveLocalOnly(){localStorage.setItem("tc_watches",JSON.stringify(watches));localStorage.setItem("tc_sales",JSON.stringify(sales));}
 async function signOut(){
  cloudReady=false; currentUser=null;
- await supabase.auth.signOut();
+ await supabaseClient.auth.signOut();
  document.getElementById("appShell").style.display="none";
  document.getElementById("authGate").style.display="grid";
 }
@@ -815,19 +815,19 @@ async function startCloudSession(session){
 document.getElementById("authForm").addEventListener("submit",async e=>{
  e.preventDefault(); const btn=document.getElementById("authButton"); btn.disabled=true; btn.textContent="Signing in…";
  try {
-  const {data,error}=await supabase.auth.signInWithPassword({email:document.getElementById("authEmail").value.trim(),password:document.getElementById("authPassword").value});
+  const {data,error}=await supabaseClient.auth.signInWithPassword({email:document.getElementById("authEmail").value.trim(),password:document.getElementById("authPassword").value});
   if(error) throw error; showAuthMessage("Signed in. Loading your workspace…"); await startCloudSession(data.session);
  } catch(err){showAuthMessage(err.message,true);} finally{btn.disabled=false;btn.textContent="Sign in";}
 });
-supabase.auth.getSession().then(({data,error})=>{if(error) showAuthMessage(error.message,true); else if(data.session) startCloudSession(data.session);});
-supabase.auth.onAuthStateChange((event,session)=>{if(event==="SIGNED_OUT"){cloudReady=false;currentUser=null;document.getElementById("appShell").style.display="none";document.getElementById("authGate").style.display="grid";}});
+supabaseClient.auth.getSession().then(({data,error})=>{if(error) showAuthMessage(error.message,true); else if(data.session) startCloudSession(data.session);});
+supabaseClient.auth.onAuthStateChange((event,session)=>{if(event==="SIGNED_OUT"){cloudReady=false;currentUser=null;document.getElementById("appShell").style.display="none";document.getElementById("authGate").style.display="grid";}});
 
 async function importBackupFile(event){
  const file=event.target.files?.[0]; if(!file) return;
  try{
   const backup=JSON.parse(await file.text());
   if(!Array.isArray(backup.watches)||!Array.isArray(backup.sales)) throw new Error("This file is not a TIME CULTURE backup.");
-  const {count,error}=await supabase.from("watches").select("id",{count:"exact",head:true});
+  const {count,error}=await supabaseClient.from("watches").select("id",{count:"exact",head:true});
   if(error) throw error;
   if(count>0 && !confirm(`Cloud already contains ${count} watches. Import and update records from this backup?`)) return;
   cloudStatus("Importing backup…");
@@ -1113,7 +1113,7 @@ return;
 }
 
 watches = watches.filter(w => String(w.id) !== String(id));
-if(currentUser && cloudReady){ const {error}=await supabase.from("watches").delete().eq("id",String(id)); if(error) alert("Cloud delete failed: "+error.message); }
+if(currentUser && cloudReady){ const {error}=await supabaseClient.from("watches").delete().eq("id",String(id)); if(error) alert("Cloud delete failed: "+error.message); }
 
 try {
 await imageDBAction("delete",id);
@@ -1151,7 +1151,7 @@ const confirmed = confirm(
 if (!confirmed) return;
 
 sales = sales.filter(s => String(s.id) !== String(id));
-if(currentUser && cloudReady){ supabase.from("sales").delete().eq("id",String(id)).then(({error})=>{if(error) alert("Cloud delete failed: "+error.message);}); }
+if(currentUser && cloudReady){ supabaseClient.from("sales").delete().eq("id",String(id)).then(({error})=>{if(error) alert("Cloud delete failed: "+error.message);}); }
 
 save();
 render();
